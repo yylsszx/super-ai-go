@@ -1,0 +1,34 @@
+[package]
+name = "go-super-ai"
+version = "1.0.0"
+edition = "2021"
+description = "超级AI围棋大战 — 精确规则引擎 + MCTS大师 + 自学习神经网络 + LLM 对抗"
+license = "MIT"
+
+[[bin]]
+name = "go-battle"
+path = "src/bin/battle.rs"
+
+[[bin]]
+name = "go-train"
+path = "src/bin/train.rs"
+
+[lib]
+name = "go_engine"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+# 零第三方依赖：全部手写实现，保证构建可复现、wasm 体积最小、行为完全可控。
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+debug = false
+overflow-checks = false
+
+[profile.release.package."go-super-ai"]
+opt-level = 3
+
+[profile.test]
+opt-level = 2

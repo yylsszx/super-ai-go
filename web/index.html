@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>超级AI围棋大战 · Super AI Go Battle</title>
+<style>
+:root {
+  --bg: #14161c; --panel: #1d2028; --panel2: #242833; --line: #333845;
+  --text: #e6e8ee; --dim: #8b93a7; --gold: #d4a24e; --blue: #5b9bd5; --red: #d95b5b; --green: #5bd58a;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: var(--bg); color: var(--text); font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; min-height: 100vh; }
+header { padding: 14px 20px; background: linear-gradient(180deg, #191c24, #14161c); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+header h1 { font-size: 20px; letter-spacing: 2px; }
+header h1 b { color: var(--gold); }
+header .tag { font-size: 12px; color: var(--dim); border: 1px solid var(--line); padding: 3px 10px; border-radius: 12px; }
+header .models { margin-left: auto; display: flex; gap: 8px; font-size: 12px; }
+header .models span { color: var(--dim); }
+header .models .ok { color: var(--green); }
+main { display: grid; grid-template-columns: minmax(320px, 1fr) 400px; gap: 16px; padding: 16px; max-width: 1400px; margin: 0 auto; }
+@media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+.board-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+canvas { max-width: 100%; touch-action: manipulation; border-radius: 6px; cursor: pointer; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); padding: 8px 16px; border-radius: 8px; cursor: pointer; font-size: 14px; transition: all .15s; }
+button:hover:not(:disabled) { border-color: var(--gold); color: var(--gold); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button.primary { background: var(--gold); color: #191400; font-weight: bold; border-color: var(--gold); }
+button.primary:hover:not(:disabled) { filter: brightness(1.1); color: #191400; }
+button.danger { border-color: var(--red); color: var(--red); }
+.progress { width: 100%; max-width: 560px; height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
+.progress > div { height: 100%; background: linear-gradient(90deg, var(--blue), var(--gold)); width: 0%; transition: width .2s; }
+.status { font-size: 13px; color: var(--dim); text-align: center; min-height: 20px; }
+.status .thinking { color: var(--gold); }
+aside { display: flex; flex-direction: column; gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.card h3 { font-size: 14px; margin-bottom: 10px; color: var(--gold); letter-spacing: 1px; }
+.row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.row label { font-size: 12px; color: var(--dim); min-width: 64px; }
+select, input { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+select:focus, input:focus { outline: 1px solid var(--gold); }
+.player-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-bottom: 10px; background: var(--panel2); }
+.player-card .head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.player-card .stone { width: 16px; height: 16px; border-radius: 50%; border: 1px solid #555; }
+.player-card .stone.black { background: #111; }
+.player-card .stone.white { background: #eee; }
+.player-card .head b { font-size: 14px; }
+.winbar { height: 10px; border-radius: 5px; background: #eee; overflow: hidden; flex: 1; }
+.winbar > div { height: 100%; background: #111; transition: width .3s; }
+.winlabel { font-size: 11px; color: var(--dim); }
+.log { max-height: 260px; overflow-y: auto; font-size: 12px; font-family: ui-monospace, monospace; }
+.log .mv { display: flex; gap: 8px; padding: 3px 4px; border-bottom: 1px dashed #2a2e3a; }
+.log .mv .no { color: var(--dim); min-width: 34px; text-align: right; }
+.log .mv .pt { min-width: 40px; font-weight: bold; }
+.log .mv .pt.b { color: var(--gold); }
+.log .mv .pt.w { color: var(--blue); }
+.log .mv .cm { color: var(--dim); flex: 1; }
+.filebox { font-size: 12px; color: var(--dim); }
+.filebox input[type=file] { font-size: 11px; max-width: 100%; }
+.hint { font-size: 11px; color: var(--dim); line-height: 1.6; }
+.hint a { color: var(--blue); text-decoration: none; }
+.badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+.badge.on { background: #1d3a2a; color: var(--green); }
+.badge.off { background: #3a1d1d; color: var(--dim); }
+.result-banner { background: linear-gradient(90deg, #2a2416, #1d2028); border: 1px solid var(--gold); border-radius: 10px; padding: 10px 14px; font-size: 14px; display: none; margin-bottom: 10px; }
+.kv { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; border-bottom: 1px dashed #2a2e3a; }
+.kv span:first-child { color: var(--dim); }
+footer { text-align: center; padding: 18px; color: var(--dim); font-size: 12px; line-height: 1.8; }
+footer a { color: var(--blue); text-decoration: none; }
+details { margin-top: 8px; }
+details summary { cursor: pointer; font-size: 12px; color: var(--dim); }
+details .hint { margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>超级<b>AI围棋</b>大战</h1>
+  <span class="tag">规则引擎精确实现</span>
+  <span class="tag">本地离线运行</span>
+  <span class="tag">借鉴 YiQi · KataGo 人类模型</span>
+  <div class="models">
+    <span id="netBadge" class="badge off">自学习网络：未加载</span>
+    <span id="kataBadge" class="badge off">KataGo 模型：未加载</span>
+    <span id="wasmBadge" class="badge off">引擎：加载中…</span>
+  </div>
+</header>
+
+<main>
+  <div class="board-wrap">
+    <canvas id="board" width="640" height="640"></canvas>
+    <div class="progress"><div id="progBar"></div></div>
+    <div class="status" id="status">选择双方选手，点击「开始对局」</div>
+    <div class="controls">
+      <button class="primary" id="btnStart">开始对局</button>
+      <button id="btnPause" disabled>暂停</button>
+      <button id="btnUndo" disabled>悔棋</button>
+      <button class="danger" id="btnResign" disabled>认输</button>
+      <button id="btnEstimate">形势判断</button>
+      <button id="btnScore">终局计分</button>
+      <button id="btnSgf">导出 SGF</button>
+    </div>
+    <div class="result-banner" id="banner"></div>
+  </div>
+
+  <aside>
+    <div class="card">
+      <h3>⚙️ 对局设置</h3>
+      <div class="row">
+        <label>棋盘</label>
+        <select id="selSize"><option>9</option><option>13</option><option selected>19</option></select>
+        <label>规则</label>
+        <select id="selRules">
+          <option value="chinese" selected>中国规则(数子·超劫·贴7.5)</option>
+          <option value="japanese">日本规则(数目·简单劫·贴6.5)</option>
+          <option value="tromp-taylor">Tromp-Taylor(数子·自杀合法)</option>
+          <option value="ing">应氏规则(贴8点·近似)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>让子</label>
+        <select id="selHandicap">
+          <option value="0" selected>分先</option><option value="2">让2子</option>
+          <option value="3">让3子</option><option value="4">让4子</option>
+          <option value="5">让5子</option><option value="6">让6子</option>
+          <option value="7">让7子</option><option value="8">让8子</option>
+          <option value="9">让9子</option>
+        </select>
+        <label>算力档</label>
+        <select id="selPower">
+          <option value="300">入门(300)</option>
+          <option value="1500" selected>进阶(1500)</option>
+          <option value="8000">大师(8000)</option>
+          <option value="30000">地狱(30000)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>⚫ 黑方选手</h3>
+      <div class="player-card">
+        <div class="head"><span class="stone black"></span><b id="bName">本地规则引擎</b><div class="winbar"><div id="bWin" style="width:50%"></div></div><span class="winlabel" id="bWinL">50%</span></div>
+        <div class="row">
+          <label>类型</label>
+          <select id="selBlack">
+            <option value="rules" selected>本地规则引擎（极强 MCTS）</option>
+            <option value="neural">激进自学习神经网络</option>
+            <option value="katago">KataGo 人类棋风模型</option>
+            <option value="llm">LLM 棋手（默认 naive）</option>
+            <option value="human">人类（点击落子）</option>
+            <option value="random">纯随机</option>
+          </select>
+        </div>
+      </div>
+      <h3>⚪ 白方选手</h3>
+      <div class="player-card">
+        <div class="head"><span class="stone white"></span><b id="wName">LLM 棋手</b><div class="winbar"><div id="wWin" style="width:50%"></div></div><span class="winlabel" id="wWinL">50%</span></div>
+        <div class="row">
+          <label>类型</label>
+          <select id="selWhite">
+            <option value="rules">本地规则引擎（极强 MCTS）</option>
+            <option value="neural">激进自学习神经网络</option>
+            <option value="katago">KataGo 人类棋风模型</option>
+            <option value="llm" selected>LLM 棋手（默认 naive）</option>
+            <option value="human">人类（点击落子）</option>
+            <option value="random">纯随机</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>🧠 模型接入</h3>
+      <div class="row">
+        <label>KataGo</label>
+        <div class="filebox">
+          <input type="file" id="fileKata" accept=".bin.gz,.bin">
+          <div class="hint">加载 KataGo .bin.gz 权重（如 <a href="https://github.com/lightvector/KataGo/releases" target="_blank">b18c384nbt-humanv0</a> ~99MB）。借鉴 YiQi：浏览器本地推理，无需服务器。</div>
+        </div>
+      </div>
+      <div class="row">
+        <label>棋力</label>
+        <select id="selProfile">
+          <option value="rank_9d" selected>职业九段 (rank_9d)</option>
+          <option value="rank_1d">业余强手 (rank_1d)</option>
+          <option value="rank_1k">业余1级 (rank_1k)</option>
+          <option value="rank_5k">业余5级 (rank_5k)</option>
+          <option value="rank_10k">业余10级 (rank_10k)</option>
+          <option value="rank_15k">业余15级 (rank_15k)</option>
+          <option value="rank_20k">业余20级 (rank_20k)</option>
+          <option value="preaz_12k">AlphaGo前时代 (preaz_12k)</option>
+          <option value="proyear_1800">1800年代职业 (proyear_1800)</option>
+          <option value="proyear_2020">现代职业 (proyear_2020)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>自学习</label>
+        <div class="filebox">
+          <input type="file" id="fileNet" accept=".bin">
+          <div class="hint">加载本项目训练的 SGNET 权重（model9.bin），或用 go-train 自行训练。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>💬 LLM 真实接入（可选）</h3>
+      <div class="row">
+        <label>API</label>
+        <input id="llmUrl" placeholder="https://api.z.ai/api/paas/v4" style="flex:1;min-width:120px">
+      </div>
+      <div class="row">
+        <label>Key</label>
+        <input id="llmKey" type="password" placeholder="sk-..." style="flex:1;min-width:120px">
+      </div>
+      <div class="row">
+        <label>模型</label>
+        <input id="llmModel" placeholder="glm-4.6 / gpt-4o / deepseek-chat" style="flex:1;min-width:120px">
+      </div>
+      <div class="hint">留空 = 使用内置 naive AI（完全离线）。填写后 LLM 棋手每步调用该 OpenAI 兼容端点；非法着自动回退 naive。注意浏览器 CORS 限制。</div>
+    </div>
+
+    <div class="card">
+      <h3>📜 对局记录</h3>
+      <div class="log" id="log"></div>
+    </div>
+
+    <div class="card">
+      <h3>🏆 终局计分</h3>
+      <div class="hint">连续两次虚手后进入计分。可先用「形势判断」查看自动死活估计，再点「终局计分」。</div>
+      <div id="scoreOut"></div>
+    </div>
+  </aside>
+</main>
+
+<footer>
+  超级AI围棋大战 · Rust + WebAssembly · 规则精确实现（倒扑/三劫循环/超劫/双活/让子/数子数目）·
+  <a href="docs/RULES_ANALYSIS.md" target="_blank">围棋规则深度分析</a> ·
+  <a href="docs/katago_bin_format.md" target="_blank">KataGo 权重格式考据</a> ·
+  借鉴 BIGBOARD.GAMES / KuleUl / YouToStem / YiQi 之长
+</footer>
+
+<script>
+"use strict";
+// ================= WASM 桥接 =================
+let wasm = null, heapBase = 0;
+async function initWasm() {
+  const resp = await fetch("go_engine.wasm");
+  const bytes = await resp.arrayBuffer();
+  const { instance } = await WebAssembly.instantiate(bytes, { env: {} });
+  wasm = instance.exports;
+  heapBase = wasm.heap_pos ? 0 : 0;
+  // 我们的 alloc 用静态 arena，无需传 base
+  document.getElementById("wasmBadge").className = "badge on";
+  document.getElementById("wasmBadge").textContent = "引擎：就绪";
+}
+function callApi(name, jsonStr) {
+  const enc = new TextEncoder();
+  const data = enc.encode(jsonStr || "{}");
+  const ptr = wasm.alloc(data.length + 1);
+  new Uint8Array(wasm.memory.buffer, ptr, data.length + 1).set([...data, 0]);
+  const outPtr = wasm[name](ptr);
+  const buf = new Uint8Array(wasm.memory.buffer, outPtr);
+  let len = 0;
+  while (buf[len] !== 0) len++;
+  const text = new TextDecoder().decode(buf.subarray(0, len));
+  try { return JSON.parse(text); } catch (e) { return { error: text }; }
+}
+function callApiBytes(name, bytes, extra) {
+  const ptr = wasm.alloc(bytes.length);
+  new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+  const outPtr = name === "api_load_katago"
+    ? wasm.api_load_katago(ptr, bytes.length)
+    : wasm.api_load_net(ptr, bytes.length);
+  const buf = new Uint8Array(wasm.memory.buffer, outPtr);
+  let len = 0;
+  while (buf[len] !== 0) len++;
+  return JSON.parse(new TextDecoder().decode(buf.subarray(0, len)));
+}
+
+// ================= 全局状态 =================
+let game = null;       // {size, stones[], toMove, phase, ...}
+let running = false;
+let paused = false;
+let humanMode = { black: false, white: false };
+let lastEstimate = null;
+let deadMarks = new Set();
+let moveCount = 0;
+
+const $ = id => document.getElementById(id);
+const LETTERS = "ABCDEFGHJKLMNOPQRST";
+
+// ================= 棋盘渲染 =================
+function drawBoard() {
+  const cv = $("board");
+  const ctx = cv.getContext("2d");
+  const size = game ? game.size : 19;
+  const W = cv.width;
+  const pad = W / (size + 1);
+  const cell = (W - 2 * pad) / (size - 1);
+  ctx.fillStyle = "#dcb35c";
+  ctx.fillRect(0, 0, W, W);
+  // 木纹
+  ctx.strokeStyle = "rgba(120,80,20,0.08)";
+  for (let i = 0; i < 40; i++) {
+    ctx.beginPath();
+    const y = Math.random() * W;
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(W*.3, y+8, W*.7, y-8, W, y+4);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "#3a2e18";
+  ctx.lineWidth = 1;
+  for (let i = 0; i < size; i++) {
+    ctx.beginPath(); ctx.moveTo(pad, pad + i*cell); ctx.lineTo(W-pad, pad + i*cell); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad + i*cell, pad); ctx.lineTo(pad + i*cell, W-pad); ctx.stroke();
+  }
+  // 星位
+  const e = size >= 13 ? 3 : 2, mid = Math.floor(size/2);
+  const stars = size === 9 ? [[2,2],[6,2],[2,6],[6,6],[4,4]] :
+    [[e,e],[size-1-e,e],[e,size-1-e],[size-1-e,size-1-e],[mid,mid],
+     size>=13 ? [e,mid] : [mid,e], [size-1-e,mid], [mid,e], [mid,size-1-e]].filter(p => size===9 || true);
+  ctx.fillStyle = "#3a2e18";
+  for (const [x,y] of stars) {
+    if (x >= size || y >= size) continue;
+    ctx.beginPath(); ctx.arc(pad + x*cell, pad + y*cell, 3.2, 0, 7); ctx.fill();
+  }
+  if (!game) return;
+  // 坐标
+  ctx.fillStyle = "#6b5836";
+  ctx.font = `${Math.max(9, cell*0.32)}px sans-serif`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let i = 0; i < size; i++) {
+    ctx.fillText(LETTERS[i], pad + i*cell, pad - pad*0.55 + 4);
+    ctx.fillText(size - i, pad - pad*0.6 + 2, pad + i*cell);
+  }
+  // 形势热力图
+  if (lastEstimate) {
+    for (let p = 0; p < size*size; p++) {
+      const x = p % size, y = Math.floor(p / size);
+      const own = lastEstimate.ownership[p];
+      if (Math.abs(own - 0.5) < 0.15) continue;
+      ctx.globalAlpha = Math.min(0.45, Math.abs(own - 0.5) * 0.8);
+      ctx.fillStyle = own > 0.5 ? "#111" : "#fff";
+      ctx.fillRect(pad + x*cell - cell*0.5, pad + y*cell - cell*0.5, cell, cell);
+      ctx.globalAlpha = 1;
+    }
+  }
+  // 死子标记
+  ctx.strokeStyle = "#e74c3c"; ctx.lineWidth = 2;
+  for (const c of deadMarks) {
+    const [x, y] = coordToXY(c);
+    ctx.beginPath(); ctx.moveTo(pad + x*cell - 6, pad + y*cell - 6);
+    ctx.lineTo(pad + x*cell + 6, pad + y*cell + 6);
+    ctx.moveTo(pad + x*cell + 6, pad + y*cell - 6);
+    ctx.lineTo(pad + x*cell - 6, pad + y*cell + 6);
+    ctx.stroke();
+  }
+  // 棋子
+  const r = cell * 0.46;
+  for (let p = 0; p < size*size; p++) {
+    const s = game.stones[p];
+    if (!s) continue;
+    const x = p % size, y = Math.floor(p / size);
+    const cx = pad + x*cell, cy = pad + y*cell;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7);
+    if (s === 1) {
+      const g = ctx.createRadialGradient(cx - r*.3, cy - r*.3, r*.1, cx, cy, r);
+      g.addColorStop(0, "#555"); g.addColorStop(1, "#000");
+      ctx.fillStyle = g;
+    } else {
+      const g = ctx.createRadialGradient(cx - r*.3, cy - r*.3, r*.1, cx, cy, r);
+      g.addColorStop(0, "#fff"); g.addColorStop(1, "#c8c8c8");
+      ctx.fillStyle = g;
+    }
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = .5; ctx.stroke();
+  }
+  // 最后一手标记
+  if (game.lastMove && game.lastMove !== "pass") {
+    const [x, y] = coordToXY(game.lastMove);
+    ctx.fillStyle = game.stones[y*size+x] === 1 ? "#fff" : "#000";
+    ctx.beginPath(); ctx.arc(pad + x*cell, pad + y*cell, r*0.35, 0, 7); ctx.fill();
+  }
+  // 死子标记模式提示
+  if (deadMarkMode) {
+    ctx.fillStyle = "rgba(20,22,28,.75)";
+    ctx.fillRect(0, 0, W, 30);
+    ctx.fillStyle = "#fff"; ctx.font = "13px sans-serif";
+    ctx.fillText("点选棋子标记死子（再点取消）· 完成后点「终局计分」", W/2, 15);
+  }
+}
+function coordToXY(c) {
+  const x = LETTERS.indexOf(c[0].toUpperCase());
+  const y = game.size - parseInt(c.slice(1));
+  return [x, y];
+}
+function xyToCoord(x, y) {
+  return LETTERS[x] + (game.size - y);
+}
+
+// ================= 对局驱动 =================
+function currentSpec(side) {
+  const kind = $(side === "black" ? "selBlack" : "selWhite").value;
+  return kind;
+}
+function playerLabel(kind) {
+  return { rules: "本地规则引擎", neural: "自学习神经网络", katago: "KataGo人类模型",
+           llm: "LLM棋手", human: "人类", random: "纯随机" }[kind];
+}
+async function refreshState() {
+  game = callApi("api_state", {});
+  $("bName").textContent = playerLabel(currentSpec("black"));
+  $("wName").textContent = playerLabel(currentSpec("white"));
+  drawBoard();
+  updateUI();
+}
+function updateUI() {
+  const over = game && game.phase !== "playing";
+  $("btnStart").disabled = running;
+  $("btnPause").disabled = !running;
+  $("btnUndo").disabled = running || !game || game.moveNum === 0;
+  $("btnResign").disabled = !game || game.moveNum === 0 || over;
+}
+function addLog(no, colorClass, coord, comment) {
+  const div = document.createElement("div");
+  div.className = "mv";
+  div.innerHTML = `<span class="no">${no}</span><span class="pt ${colorClass}">${coord}</span><span class="cm">${comment || ""}</span>`;
+  $("log").appendChild(div);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+function setStatus(txt, thinking) {
+  $("status").innerHTML = txt;
+  $("status").className = "status" + (thinking ? " thinking" : "");
+}
+function setProgress(v) { $("progBar").style.width = (v * 100).toFixed(1) + "%"; }
+
+async function startGame() {
+  const cfg = {
+    size: parseInt($("selSize").value),
+    rules: $("selRules").value,
+    komi: $("selRules").value === "japanese" ? 6.5 : ($("selRules").value === "ing" ? 8.0 : 7.5),
+    handicap: parseInt($("selHandicap").value),
+    visits: parseInt($("selPower").value),
+    seed: Math.floor(Math.random() * 1e9),
+    black: currentSpec("black"),
+    white: currentSpec("white"),
+    katagoProfile: $("selProfile").value,
+  };
+  deadMarks.clear(); lastEstimate = null; moveCount = 0;
+  $("log").innerHTML = ""; $("banner").style.display = "none"; $("scoreOut").innerHTML = "";
+  game = callApi("api_new_game", JSON.stringify(cfg));
+  running = true; paused = false;
+  humanMode.black = cfg.black === "human";
+  humanMode.white = cfg.white === "human";
+  drawBoard(); updateUI();
+  addLog(0, "b", "—", `对局开始：${game.rules}`);
+  setStatus("对局进行中", false);
+  loopNext();
+}
+function loopNext() {
+  if (!running) return;
+  if (game.phase !== "playing") { endGame(); return; }
+  const side = game.toMove;
+  const kind = currentSpec(side);
+  if (kind === "human") {
+    setStatus(`等待${side === "black" ? "黑" : "白"}方落子（点击棋盘）`, false);
+    return;
+  }
+  thinkStep(side, kind);
+}
+async function thinkStep(side, kind) {
+  const start = callApi("api_think_start", {});
+  if (start.done) { commitTurn(side, start); return; }
+  const target = start.visitsTarget;
+  // LLM：先问 naive 建议；若配置了真实端点则调 LLM
+  if (kind === "llm") {
+    const promptInfo = callApi("api_llm_prompt", {});
+    const llmUrl = $("llmUrl").value.trim();
+    const llmKey = $("llmKey").value.trim();
+    const llmModel = $("llmModel").value.trim();
+    if (llmUrl && llmKey && llmModel) {
+      setStatus(`${side === "black" ? "⚫" : "⚪"} ${llmModel} 正在思考…（真实 LLM）`, true);
+      let mv = null, note = "";
+      try {
+        const body = { model: llmModel, temperature: 0.7, max_tokens: 16,
+          messages: [{ role: "user", content: promptInfo.prompt }] };
+        const resp = await fetch(llmUrl.replace(/\/$/, "") + "/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + llmKey },
+          body: JSON.stringify(body),
+        });
+        const data = await resp.json();
+        const content = data.choices?.[0]?.message?.content || "";
+        mv = parseMoveFromText(content);
+        note = `（${llmModel}: "${content.trim().slice(0, 30)}"）`;
+      } catch (e) { note = `（LLM 调用失败: ${e.message}，回退 naive）`; }
+      const chosen = mv && callApi("api_play", JSON.stringify({ move: mv })).ok ? mv : promptInfo.suggestion;
+      // 通过 think 会话提交（保持记录一致）：先 play 了就跳过 commit——改为统一用 play+日志
+      const pr = callApi("api_play", JSON.stringify({ move: chosen }));
+      if (pr.ok) {
+        moveCount++;
+        addLog(moveCount, side === "black" ? "b" : "w", chosen, note || "（naive 内核）");
+        await refreshState();
+        setTimeout(loopNext, 60);
+        return;
+      } else {
+        setStatus("落子失败：" + (pr.error || ""), false);
+        return;
+      }
+    }
+  }
+  // MCTS / 神经网络 / KataGo / naive / 随机：分步思考
+  const slice = 24;
+  let info;
+  let guard = 0;
+  while (guard++ < 4000) {
+    info = callApi("api_think_step", JSON.stringify({ visits: slice }));
+    if (info.error) { setStatus("错误：" + info.error, false); running = false; return; }
+    if (info.done) break;
+    setProgress(info.visits / info.visitsTarget);
+    setStatus(`${side === "black" ? "⚫" : "⚪"} ${playerLabel(kind)} 思考中… ${info.visits}/${info.visitsTarget} 访问`, true);
+    await new Promise(r => setTimeout(r, 10));
+  }
+  setProgress(1);
+  commitTurn(side, info);
+}
+function parseMoveFromText(text) {
+  const m = text.toUpperCase().match(/([A-HJ-Z])([0-9]{1,2})/);
+  if (m) return m[1] + m[2];
+  if (/PASS/i.test(text)) return "pass";
+  return null;
+}
+async function commitTurn(side, info) {
+  const r = callApi("api_think_commit", {});
+  if (!r.ok) { setStatus("提交失败：" + (r.error || ""), false); running = false; return; }
+  moveCount++;
+  addLog(moveCount, side === "black" ? "b" : "w", r.move, r.comment || "");
+  setProgress(0);
+  // 大势已去自动认输（引擎胜率 < 1%）
+  if (r.winrate !== undefined && r.winrate < 0.01 && moveCount > 20) {
+    game = callApi("api_resign", {});
+    addLog(moveCount, side === "black" ? "b" : "w", "认输", "局面无可挽回，投子");
+    running = false;
+    await refreshState();
+    endGame();
+    return;
+  }
+  await refreshState();
+  if (game.phase !== "playing") { endGame(); return; }
+  setTimeout(loopNext, 80);
+}
+function endGame() {
+  running = false;
+  updateUI();
+  const banner = $("banner");
+  if (game.phase === "resigned") {
+    banner.style.display = "block";
+    banner.textContent = `🏁 ${game.winner === "black" ? "黑方中盘胜（白方认输）" : "白方中盘胜（黑方认输）"}`;
+    setStatus("对局结束（中盘胜）");
+  } else {
+    banner.style.display = "block";
+    banner.textContent = "🏁 双方连续虚手，棋盘静止——请进行终局计分";
+    setStatus("对局结束（双 pass）——点击「终局计分」查看结果，或先「形势判断」", false);
+  }
+}
+
+// ================= 棋盘点击 =================
+let deadMarkMode = false;
+$("board").addEventListener("click", (ev) => {
+  if (!game) return;
+  const cv = $("board");
+  const rect = cv.getBoundingClientRect();
+  const scale = cv.width / rect.width;
+  const mx = (ev.clientX - rect.left) * scale;
+  const my = (ev.clientY - rect.top) * scale;
+  const size = game.size;
+  const pad = cv.width / (size + 1);
+  const cell = (cv.width - 2 * pad) / (size - 1);
+  const x = Math.round((mx - pad) / cell);
+  const y = Math.round((my - pad) / cell);
+  if (x < 0 || y < 0 || x >= size || y >= size) return;
+  const coord = xyToCoord(x, y);
+  if (deadMarkMode) {
+    if (deadMarks.has(coord)) deadMarks.delete(coord); else deadMarks.add(coord);
+    drawBoard();
+    return;
+  }
+  if (!running || game.phase !== "playing") return;
+  const side = game.toMove;
+  if (!humanMode[side]) return;
+  const r = callApi("api_play", JSON.stringify({ move: coord }));
+  if (r.ok) {
+    moveCount++;
+    addLog(moveCount, side === "black" ? "b" : "w", coord, "");
+    refreshState().then(() => {
+      if (game.phase !== "playing") endGame();
+      else setTimeout(loopNext, 50);
+    });
+  } else {
+    setStatus(`非法着 ${coord}：${r.error}`, false);
+  }
+});
+
+// ================= 按钮 =================
+$("btnStart").onclick = startGame;
+$("btnPause").onclick = () => { paused = !paused; $("btnPause").textContent = paused ? "继续" : "暂停"; running = !paused; if (!paused) loopNext(); };
+$("btnUndo").onclick = () => { callApi("api_undo", {}); refreshState(); };
+$("btnResign").onclick = () => {
+  const loser = game.toMove;
+  // 引擎无直接 resign API——用双 pass 结束后计分；此处简化：连续两次 play pass
+  callApi("api_play", JSON.stringify({ move: "pass" }));
+  const r2 = callApi("api_play", JSON.stringify({ move: "pass" }));
+  refreshState().then(() => { running = false; endGame(); });
+  moveCount += 2;
+  addLog(moveCount - 1, "b", "pass", "认输");
+  addLog(moveCount, "w", "pass", "认输");
+};
+$("btnEstimate").onclick = async () => {
+  if (!game) return;
+  setStatus("形势估计中…（蒙特卡洛模拟）", true);
+  await new Promise(r => setTimeout(r, 20));
+  const est = callApi("api_estimate", JSON.stringify({ playouts: 60 }));
+  if (est.error) { setStatus("估计失败：" + est.error, false); return; }
+  lastEstimate = est;
+  drawBoard();
+  const bw = est.blackWinrate;
+  $("bWin").style.width = (bw * 100) + "%";
+  $("wWin").style.width = ((1 - bw) * 100) + "%";
+  $("bWinL").textContent = (bw * 100).toFixed(0) + "%";
+  $("wWinL").textContent = ((1 - bw) * 100).toFixed(0) + "%";
+  setStatus(`形势：黑目差 ${est.scoreMean >= 0 ? "+" : ""}${est.scoreMean.toFixed(1)} · 黑胜率 ${(bw*100).toFixed(0)}% · 自动判死 ${est.dead.length} 子（红叉）`, false);
+};
+$("btnScore").onclick = () => {
+  if (!game) return;
+  if (game.phase === "playing") {
+    // 先双 pass 进入计分阶段
+    callApi("api_play", JSON.stringify({ move: "pass" }));
+    callApi("api_play", JSON.stringify({ move: "pass" }));
+    game = callApi("api_state", {});
+  }
+  deadMarkMode = !deadMarkMode;
+  if (deadMarkMode) {
+    // 先自动估计死子
+    const est = callApi("api_estimate", JSON.stringify({ playouts: 60 }));
+    if (!est.error && est.dead) {
+      for (const d of est.dead) deadMarks.add(d);
+    }
+    drawBoard();
+    setStatus("已自动标记死子（红叉）。可点击棋子增删标记，再次点击「终局计分」确认计分。", false);
+  } else {
+    const deadArr = [...deadMarks];
+    const deadIdx = deadArr.map(c => {
+      const [x, y] = coordToXY(c);
+      return y * game.size + x;
+    });
+    const s = callApi("api_score", JSON.stringify({ dead: deadIdx }));
+    let html = "";
+    if (s.error) {
+      html = `<div class="hint">计分失败：${s.error}</div>`;
+    } else {
+      html = `<div class="kv"><span>结果</span><span>${s.result}</span></div>
+              <div class="kv"><span>黑方得分</span><span>${s.black}</span></div>
+              <div class="kv"><span>白方得分</span><span>${s.white}</span></div>
+              <div class="kv"><span>明细</span><span>${s.detail}</span></div>`;
+      $("banner").style.display = "block";
+      $("banner").textContent = "🏆 " + s.result;
+    }
+    $("scoreOut").innerHTML = html;
+    setStatus("计分完成", false);
+    running = false;
+    updateUI();
+  }
+};
+$("btnSgf").onclick = () => {
+  if (!game) return;
+  const r = callApi("api_sgf", {});
+  const blob = new Blob([r.sgf], { type: "application/x-go-sgf" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `super-ai-go-${game.size}p-${Date.now()}.sgf`;
+  a.click();
+};
+
+// ================= 模型加载 =================
+$("fileKata").onchange = async (ev) => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  $("kataBadge").className = "badge off";
+  $("kataBadge").textContent = "KataGo 模型：加载中…";
+  setStatus(`解析 ${f.name}（${(f.size/1048576).toFixed(0)}MB）… gzip 解压 + 权重解析`, true);
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const r = callApiBytes("api_load_katago", bytes);
+    if (r.ok) {
+      $("kataBadge").className = "badge on";
+      $("kataBadge").textContent = "KataGo：" + r.model;
+      setStatus("KataGo 模型加载成功：" + r.model, false);
+    } else {
+      $("kataBadge").textContent = "KataGo：加载失败";
+      setStatus("KataGo 加载失败：" + r.error, false);
+    }
+  } catch (e) {
+    setStatus("读取文件失败：" + e.message, false);
+  }
+};
+$("fileNet").onchange = async (ev) => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  try {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const r = callApiBytes("api_load_net", bytes);
+    if (r.ok) {
+      $("netBadge").className = "badge on";
+      $("netBadge").textContent = "自学习网络：" + r.model;
+      setStatus("自学习网络加载成功：" + r.model, false);
+    } else {
+      $("netBadge").textContent = "自学习网络：加载失败";
+      setStatus("自学习网络加载失败：" + r.error, false);
+    }
+  } catch (e) { setStatus("读取失败：" + e.message, false); }
+};
+
+// ================= 启动 =================
+initWasm().then(() => {
+  game = callApi("api_state", {});
+  if (game.error) {
+    // 尚未开局：先建一个展示用默认局面
+    game = callApi("api_new_game", JSON.stringify({ size: 19, rules: "chinese", komi: 7.5, visits: 1500, seed: 42, black: "rules", white: "llm" }));
+  }
+  drawBoard();
+  updateUI();
+  setStatus("选择双方选手，点击「开始对局」", false);
+}).catch(e => {
+  setStatus("WASM 引擎加载失败：" + e, false);
+});
+</script>
+</body>
+</html>
