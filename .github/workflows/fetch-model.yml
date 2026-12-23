@@ -7,13 +7,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - name: 下载 KataGo 职业九段模型（GitHub 数据中心内网，秒级）
         run: |
-          curl -sL --retry 5 -o models.bin.gz "https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz"
           mkdir -p models
-          mv models.bin.gz models/b18c384nbt-humanv0.bin.gz
+          curl -sL --retry 5 -o models/b18c384nbt-humanv0.bin.gz "https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz"
           ls -la models/
-          # 校验：gzip 头 + 大小
           SIZE=$(stat -c %s models/b18c384nbt-humanv0.bin.gz)
           [ "$SIZE" = "99066230" ] || { echo "大小不符: $SIZE"; exit 1; }
       - name: 提交进仓库（GitHub Pages 随后即可分发）
