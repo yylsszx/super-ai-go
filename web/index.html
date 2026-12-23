@@ -265,16 +265,30 @@ function callApi(name, jsonStr) {
   const text = new TextDecoder().decode(buf.subarray(0, len));
   try { return JSON.parse(text); } catch (e) { return { error: text }; }
 }
-function callApiBytes(name, bytes, extra) {
-  const ptr = wasm.alloc(bytes.length);
-  new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
-  const outPtr = name === "api_load_katago"
-    ? wasm.api_load_katago(ptr, bytes.length)
-    : wasm.api_load_net(ptr, bytes.length);
-  const buf = new Uint8Array(wasm.memory.buffer, outPtr);
-  let len = 0;
-  while (buf[len] !== 0) len++;
-  return JSON.parse(new TextDecoder().decode(buf.subarray(0, len)));
+async function callApiBytes(name, file) {
+  // 大文件直通 WASM 线性内存：确保容量 → 分块写入 → 通知解析
+  const total = file.size;
+  const CHUNK = 4 * 1024 * 1024;
+  if (!wasm.ensure_upload_capacity(total + (1 << 21))) {
+    return { ok: false, error: "WASM 内存扩容失败（文件太大）" };
+  }
+  wasm.upload_begin();
+  const base = wasm.upload_start();
+  let offset = 0;
+  while (offset < total) {
+    const slice = file.slice(offset, Math.min(offset + CHUNK, total));
+    const buf = await slice.arrayBuffer();
+    const mem = new Uint8Array(wasm.memory.buffer, base + offset, buf.byteLength); // grow 后 buffer 自动更新引用
+    mem.set(new Uint8Array(buf));
+    wasm.upload_chunk(base + offset, buf.byteLength);
+    offset += buf.byteLength;
+    setStatus(`上传模型… ${(offset / 1048576).toFixed(0)}/${(total / 1048576).toFixed(0)} MB`, true);
+    await new Promise(r => setTimeout(r, 0));
+  }
+  const outPtr = name === "api_load_katago" ? wasm.upload_finish_katago() : wasm.upload_finish_net();
+  const buf2 = new Uint8Array(wasm.memory.buffer, outPtr);
+  let len = 0; while (buf2[len] !== 0) len++;
+  return JSON.parse(new TextDecoder().decode(buf2.subarray(0, len)));
 }
 
 // ================= 全局状态 =================
@@ -690,8 +704,7 @@ $("fileKata").onchange = async (ev) => {
   setStatus(`解析 ${f.name}（${(f.size/1048576).toFixed(0)}MB）… gzip 解压 + 权重解析`, true);
   await new Promise(r => setTimeout(r, 30));
   try {
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    const r = callApiBytes("api_load_katago", bytes);
+    const r = await callApiBytes("api_load_katago", f);
     if (r.ok) {
       $("kataBadge").className = "badge on";
       $("kataBadge").textContent = "KataGo：" + r.model;
@@ -708,8 +721,7 @@ $("fileNet").onchange = async (ev) => {
   const f = ev.target.files[0];
   if (!f) return;
   try {
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    const r = callApiBytes("api_load_net", bytes);
+    const r = await callApiBytes("api_load_net", f);
     if (r.ok) {
       $("netBadge").className = "badge on";
       $("netBadge").textContent = "自学习网络：" + r.model;

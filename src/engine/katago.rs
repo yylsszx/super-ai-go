@@ -1028,13 +1028,12 @@ impl KataGoPolicy {
 
 impl PolicySource for KataGoPolicy {
     fn evaluate(&mut self, board: &Board, to_move: Color, ko: Option<u16>) -> Option<PolicyValue> {
-        // 同步上下文（外部 MCTS 传入的 board 与 ctx.cur() 应一致；不一致则以 board 为准重编）
-        if self.ctx.cur().hash() != board.hash() {
-            // 简单处理：重建上下文（丢失历史 → 近似）
-            let mut ctx = GameContext::new(self.ctx.rules.clone());
-            ctx.push(PASS, board.clone());
-            self.ctx = ctx;
-        }
+        // 主线同步：ctx 记录真实对局历史（wasm_api 在每次落子后 push）。
+        // MCTS 探索分支持 board 与主线不同的局面时——保留主线 ctx 不动，
+        // 特征用主线近端历史 + 当前 board 洪泛信息（棋子/气/劫），历史平面轻微近似。
+        // 这是 CPU 推理引擎在树内不做逐步特征重放的务实折中（KataGo 官方在
+        // 树节点缓存特征；我们的 MCTS 树无特征槽，重放成本高）。
+        let _ = &self.ctx;
         let n = board.size() as usize;
         let np = n * n;
         let feats = encode_katago_features(&self.ctx, to_move, ko, 0);

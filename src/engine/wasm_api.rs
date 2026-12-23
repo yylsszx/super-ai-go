@@ -302,6 +302,9 @@ pub extern "C" fn api_play(json_ptr: *const u8) -> *mut u8 {
         match e.game.play(mv) {
             Ok(info) => {
                 e.move_log.push((mv, String::new()));
+                if let Some(pol) = e.katago.as_mut() {
+                    pol.ctx.push(mv, e.game.board.clone());
+                }
                 format!(r#"{{"ok":true,"captured":{},"phase":"{}"}}"#,
                     info.captured,
                     if e.game.is_over() { "over" } else { "playing" })
@@ -633,6 +636,119 @@ pub extern "C" fn api_load_net(bytes_ptr: *const u8, len: usize) -> *mut u8 {
             Ok(s) => out(s),
             Err(e) => out(format!(r#"{{"error":"{}"}}"#, esc(&e))),
         }
+    }
+}
+
+/// 大文件上传：JS 先 ensure_upload_capacity(total)，再 upload_bytes 分块写入，
+/// 最后 upload_finish_katago / upload_finish_net 解析。绕开 32MB JSON arena。
+static mut PRE_GROW_END: usize = 0;
+
+#[no_mangle]
+pub extern "C" fn ensure_upload_capacity(total: usize) -> u32 {
+    // 布局（线性内存）：
+    //   [0 .. PRE_GROW_END)      旧内存：静态数据 + JSON arena + std 堆（dlmalloc 从中向上长）
+    //   [PRE_GROW_END .. end-1MB)  新扩空间：std 堆继续增长（解压 107MB + 权重 107MB 都在这）
+    //   [end-1MB .. end)          保留（安全缝）
+    //   上传区：JS 直接写 → 位于【绝对末尾往回 total 字节】（end -= total 对齐 64K）
+    // 预留总量 = total(上传) + total*2.5(解压+权重+堆开销) + 64MB
+    unsafe {
+        let cur_bytes = core::arch::wasm32::memory_size(0) * 65536;
+        PRE_GROW_END = cur_bytes;
+        UPLOAD_TOTAL = total;
+        let need_bytes = cur_bytes + total * 4 + (64 << 20);
+        let need_pages = (need_bytes + 65535) / 65536;
+        let cur_pages = core::arch::wasm32::memory_size(0);
+        if need_pages > cur_pages {
+            match core::arch::wasm32::memory_grow(0, need_pages - cur_pages) {
+                usize::MAX => return 0,
+                _ => {}
+            }
+        }
+        1
+    }
+}
+
+static mut UPLOAD_POS: usize = 0;
+static mut UPLOAD_BASE: usize = 0;
+static mut UPLOAD_TOTAL: usize = 0;
+
+#[no_mangle]
+pub unsafe extern "C" fn upload_begin() {
+    UPLOAD_POS = 0;
+    // 上传区起点 = 绝对末尾往回 64KB 对齐的 total 字节处（与堆增长区完全隔离）
+    let end = core::arch::wasm32::memory_size(0) * 65536;
+    let total_pages = (UPLOAD_TOTAL + 65535) / 65536;
+    UPLOAD_BASE = end - total_pages * 65536;
+}
+
+/// 把 JS 线性内存 [ptr, ptr+len) 的数据标记为上传数据（JS 已直接写入）
+#[no_mangle]
+pub unsafe extern "C" fn upload_chunk(ptr: *const u8, len: usize) {
+    UPLOAD_POS += len;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn uploaded_len() -> usize {
+    UPLOAD_POS
+}
+
+/// 用刚上传的数据（位于 wasm 内存 upload 区）解析 KataGo 模型。
+/// JS 侧流程：ensure_upload_capacity → 把文件写到 wasm 内存 upload_start()
+/// 返回的指针处 → upload_finish_katago。
+/// 注意：upload 区在【线性内存当前末尾】（绝对地址），与 32MB JSON arena 完全分离。
+/// 返回上传区起始地址（必须在 upload_begin 之后调用；JS 每帧重取防 detach）
+#[no_mangle]
+pub unsafe extern "C" fn upload_start() -> *mut u8 {
+    if UPLOAD_BASE == 0 {
+        let end = core::arch::wasm32::memory_size(0) * 65536;
+        let total_pages = (UPLOAD_TOTAL + 65535) / 65536;
+        UPLOAD_BASE = end - total_pages * 65536;
+    }
+    UPLOAD_BASE as *mut u8
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn upload_finish_katago() -> *mut u8 {
+    // upload_start 返回的是当时末尾；期间 std 堆可能增长导致 memory_size 变化，
+    // 但我们记录起始地址
+    let base = UPLOAD_BASE;
+    let data = core::slice::from_raw_parts(base as *const u8, UPLOAD_POS);
+    UPLOAD_POS = 0;
+    match with_engine(|e| {
+        match KataGoModel::load_gz_bytes(data) {
+            Ok(m) => {
+                let desc = format!("{} v{} · 通道{} · 参数{:.1}M",
+                    m.name, m.version, m.trunk_c, m.param_count() as f64 / 1e6);
+                let ctx = GameContext::new(e.game.rules.clone());
+                let profile = e.katago_profile.clone();
+                e.katago = Some(KataGoPolicy::new(m, ctx, &profile));
+                format!(r#"{{"ok":true,"model":"{}"}}"#, esc(&desc))
+            }
+            Err(err) => format!(r#"{{"ok":false,"error":"{}"}}"#, esc(&err)),
+        }
+    }) {
+        Ok(s) => out(s),
+        Err(e) => out(format!(r#"{{"error":"{}"}}"#, esc(&e))),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn upload_finish_net() -> *mut u8 {
+    let base = UPLOAD_BASE;
+    let data = core::slice::from_raw_parts(base as *const u8, UPLOAD_POS);
+    UPLOAD_POS = 0;
+    match with_engine(|e| {
+        match NeuralNet::load_bytes(data) {
+            Ok(net) => {
+                let desc = net.save_prelude();
+                e.neural = Some(net);
+                format!(r#"{{"ok":true,"model":"{}"}}"#, esc(&desc))
+            }
+            Err(err) => format!(r#"{{"ok":false,"error":"{}"}}"#, esc(&err)),
+        }
+    }) {
+        Ok(s) => out(s),
+        Err(e) => out(format!(r#"{{"error":"{}"}}"#, esc(&e))),
     }
 }
 
