@@ -63,6 +63,63 @@ impl Default for MctsOpts {
     }
 }
 
+/// 无网络时的开局知识先验（对应 docs/RULES_ANALYSIS.md §15 强度工程）：
+/// - 空角（3×3~5×5 内无任何棋子）的 4-4 星位 ×8、3-3 ×5、小目/外目 ×3
+/// - 已有子的角落，靠近战场的点适度加成（接触/进角）
+/// - 前 20 手重罚一线、轻罚二线与天元；之后线性衰减
+/// 返回与 cands 对齐的权重（和 > 0）。
+fn opening_priors(board: &Board, cands: &[u16]) -> Vec<f32> {
+    let n = board.size() as usize;
+    let stones = board.stone_count();
+    let early = (20usize.saturating_sub(stones)) as f32 / 20.0; // 1→0
+    let hoshi = if n >= 13 { 3usize } else { 2usize };
+    let san = hoshi - 1;                 // 3-3 / 2-2
+    let mut w = vec![1.0f32; cands.len()];
+    for (i, &mv) in cands.iter().enumerate() {
+        if mv == PASS { continue; }
+        let x = mv as usize % n;
+        let y = mv as usize / n;
+        // 距两条边
+        let ex = x.min(n - 1 - x);
+        let ey = y.min(n - 1 - y);
+        let edge = ex.min(ey);
+        // 该角落（以 mv 为中心的 5×5）是否有子
+        let corner_busy = {
+            let mut busy = false;
+            for dy in -2i32..=2 {
+                for dx in -2i32..=2 {
+                    let xx = x as i32 + dx;
+                    let yy = y as i32 + dy;
+                    if xx >= 0 && yy >= 0 && (xx as usize) < n && (yy as usize) < n
+                        && board.color_at((yy as usize * n + xx as usize) as u16) != crate::engine::board::Color::Empty {
+                        busy = true;
+                    }
+                }
+            }
+            busy
+        };
+        let mut g = 1.0f32;
+        // 空角星位/三三（四个角区按边距对称判定）
+        if !corner_busy && (ex == hoshi || ex == san) && (ey == hoshi || ey == san) {
+            if ex == hoshi && ey == hoshi { g *= 8.0; }      // 4-4
+            else if ex == san && ey == san { g *= 5.0; }     // 3-3
+            else { g *= 3.0; }                                // 3-4/4-3
+        }
+        // 边星（第三/四线的边中点）
+        if !corner_busy && (ex == hoshi && ey >= n / 2 || ey == hoshi && ex >= n / 2) {
+            g *= 2.0;
+        }
+        // 靠近既有棋子的点（中盘战斗区域）轻加成
+        if stones > 0 && corner_busy { g *= 1.3; }
+        // 一二线惩罚（随盘面推进衰减）与天元抑制（仅大盘早盘）
+        if edge == 0 { g *= 1.0 - 0.85 * early; }
+        else if edge == 1 { g *= 1.0 - 0.45 * early; }
+        if n >= 13 && x == n / 2 && y == n / 2 && early > 0.5 { g *= 0.4; }
+        w[i] = g.max(0.01);
+    }
+    w
+}
+
 #[derive(Clone)]
 struct Node {
     mv: u16,
@@ -307,7 +364,8 @@ impl Mcts {
         best
     }
 
-    /// 展开逻辑：均匀先验（无网络路径）
+    /// 展开逻辑：均匀先验 + 围棋开局知识先验（无网络路径）。
+    /// 显著提升低访问数下的开局质量（空角星位/三三优先、早盘避一二线与天元）。
     fn do_expand(&mut self, node: u32, board: &Board, mover: Color, ko: Option<u16>) {
         debug_assert!(!self.nodes[node as usize].expanded);
         self.nodes[node as usize].expanded = true;
@@ -318,11 +376,19 @@ impl Mcts {
             }
         }
         cands.push(PASS);
-        let uniform = 1.0 / cands.len() as f32;
+        let mut weights = opening_priors(board, &cands);
+        // 归一化（opening_priors 已保证和>0）
+        let total: f32 = weights.iter().sum();
+        if total > 0.0 {
+            for w in weights.iter_mut() { *w /= total; }
+        } else {
+            let u = 1.0 / cands.len() as f32;
+            for w in weights.iter_mut() { *w = u; }
+        }
         let base = self.nodes.len();
         for (i, &mv) in cands.iter().enumerate() {
-            let mut prior = uniform;
-            if mv == PASS { prior = self.opts.pass_prior_cap * uniform; }
+            let mut prior = weights[i];
+            if mv == PASS { prior = self.opts.pass_prior_cap / cands.len() as f32; }
             self.nodes.push(Node::new(mv, mover, prior));
             self.nodes[node as usize].children.push(base as u32 + i as u32);
         }

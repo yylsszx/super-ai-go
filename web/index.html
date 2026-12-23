@@ -132,6 +132,7 @@ details .hint { margin-top: 6px; }
           <option value="1500" selected>进阶(1500)</option>
           <option value="8000">大师(8000)</option>
           <option value="30000">地狱(30000)</option>
+          <option value="80000">极限(80000)</option>
         </select>
       </div>
     </div>
@@ -174,8 +175,9 @@ details .hint { margin-top: 6px; }
       <div class="row">
         <label>KataGo</label>
         <div class="filebox">
+          <button class="primary" id="btnOneClickKata" style="width:100%;margin-bottom:6px;">⚡ 一键加载职业九段模型（99MB）</button>
           <input type="file" id="fileKata" accept=".bin.gz,.bin">
-          <div class="hint">加载 KataGo .bin.gz 权重（如 <a href="https://github.com/lightvector/KataGo/releases" target="_blank">b18c384nbt-humanv0</a> ~99MB）。借鉴 YiQi：浏览器本地推理，无需服务器。</div>
+          <div class="hint">一键从 GitHub 拉取 <b>b18c384nbt-humanv0</b>（KataGo 官方人类SL模型，职业九段棋风）到浏览器本地推理——借鉴 YiQi，全程无需服务器算力。也可手动上传 .bin.gz。加载后 KataGo 选手即达大师水平。</div>
         </div>
       </div>
       <div class="row">
@@ -196,8 +198,9 @@ details .hint { margin-top: 6px; }
       <div class="row">
         <label>自学习</label>
         <div class="filebox">
+          <button id="btnOneClickNet" style="width:100%;margin-bottom:6px;">⚡ 一键加载大师蒸馏网络（1.3MB）</button>
           <input type="file" id="fileNet" accept=".bin">
-          <div class="hint">加载本项目训练的 SGNET 权重（model9.bin），或用 go-train 自行训练。</div>
+          <div class="hint">蒸馏网络：由 KataGo 超人类教师（kata1，十亿步训练）对弈教学中蒸馏而来，远强于纯自对弈版本。也可手动上传 SGNET 权重，或用 go-train --distill 自行训练。</div>
         </div>
       </div>
     </div>
@@ -693,6 +696,100 @@ $("btnSgf").onclick = () => {
   a.href = URL.createObjectURL(blob);
   a.download = `super-ai-go-${game.size}p-${Date.now()}.sgf`;
   a.click();
+};
+
+// ================= 一键加载最强模型（多源回退） =================
+const KATA_URLS = [
+  "https://yylsszx.github.io/super-ai-go/models/b18c384nbt-humanv0.bin.gz",
+  "https://raw.githubusercontent.com/yylsszx/super-ai-go/main/web/models/b18c384nbt-humanv0.bin.gz",
+  "https://ghproxy.net/https://raw.githubusercontent.com/yylsszx/super-ai-go/main/web/models/b18c384nbt-humanv0.bin.gz",
+];
+async function fetchWithProgress(url, onProgress) {
+  const resp = await fetch(url, { mode: "cors" });
+  if (!resp.ok) throw new Error("HTTP " + resp.status);
+  const total = +(resp.headers.get("content-length") || 99066230);
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let got = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+    onProgress(got, total);
+    await new Promise(r => setTimeout(r, 0));
+  }
+  return new Blob(chunks);
+}
+$("btnOneClickKata").onclick = async () => {
+  const btn = $("btnOneClickKata");
+  btn.disabled = true;
+  $("kataBadge").className = "badge off";
+  $("kataBadge").textContent = "KataGo 模型：下载中…";
+  let lastErr = null;
+  for (const url of KATA_URLS) {
+    try {
+      setStatus("正在从 GitHub 拉取职业九段模型（" + new URL(url).host + "）…", true);
+      const blob = await fetchWithProgress(url, (got, total) => {
+        setStatus(`下载模型中… ${(got/1048576).toFixed(0)}/${(total/1048576).toFixed(0)} MB（${(got*100/total).toFixed(0)}%）`, true);
+        setProgress(got / total);
+      });
+      setProgress(0);
+      setStatus("下载完成，解压并解析 2670 万参数…", true);
+      await new Promise(r => setTimeout(r, 30));
+      const r = await callApiBytes("api_load_katago", blob);
+      if (r.ok) {
+        $("kataBadge").className = "badge on";
+        $("kataBadge").textContent = "KataGo：" + r.model;
+        setStatus("✓ 职业九段模型就绪：" + r.model + " —— 选择 KataGo 选手即达大师水平", false);
+        btn.textContent = "✓ 已加载职业九段模型";
+      } else {
+        $("kataBadge").textContent = "KataGo：解析失败";
+        setStatus("模型解析失败：" + r.error, false);
+      }
+      btn.disabled = false;
+      return;
+    } catch (e) {
+      lastErr = e;
+      setStatus("源不可用（" + new URL(url).host + "：" + e.message + "），尝试下一个…", false);
+      await new Promise(r => setTimeout(r, 400));
+    }
+  }
+  btn.disabled = false;
+  $("kataBadge").textContent = "KataGo 模型：未加载";
+  setStatus("一键加载失败（" + (lastErr ? lastErr.message : "网络") + "）——请手动上传 .bin.gz 文件", false);
+};
+
+// ================= 一键加载蒸馏网络 =================
+const NET_URLS = [
+  "model9-distilled.bin",            // 同源（Cloudflare Pages / GitHub Pages）
+  "https://yylsszx.github.io/super-ai-go/model9-distilled.bin",
+  "https://raw.githubusercontent.com/yylsszx/super-ai-go/main/web/model9-distilled.bin",
+];
+$("btnOneClickNet").onclick = async () => {
+  const btn = $("btnOneClickNet");
+  btn.disabled = true;
+  $("netBadge").className = "badge off";
+  $("netBadge").textContent = "自学习网络：下载中…";
+  for (const url of NET_URLS) {
+    try {
+      setStatus("加载大师蒸馏网络…", true);
+      const blob = await (await fetch(url, { mode: "cors" })).blob();
+      const r = await callApiBytes("api_load_net", blob);
+      if (r.ok) {
+        $("netBadge").className = "badge on";
+        $("netBadge").textContent = "自学习网络：" + r.model;
+        setStatus("✓ 蒸馏网络就绪：" + r.model + " —— 神经网络选手已获大师直觉", false);
+        btn.textContent = "✓ 已加载蒸馏网络";
+        btn.disabled = false;
+        return;
+      }
+      throw new Error(r.error || "解析失败");
+    } catch (e) { /* 尝试下一源 */ }
+  }
+  btn.disabled = false;
+  $("netBadge").textContent = "自学习网络：未加载";
+  setStatus("蒸馏网络下载失败——可手动上传 .bin 文件", false);
 };
 
 // ================= 模型加载 =================

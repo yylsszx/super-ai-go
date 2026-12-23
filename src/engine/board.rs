@@ -467,6 +467,11 @@ impl Board {
         (b, w)
     }
 
+    /// 盘上棋子总数
+    pub fn stone_count(&self) -> usize {
+        self.stones[..self.n].iter().filter(|&&s| s != 0).count()
+    }
+
     /// 盘面快照（含空=0/黑=1/白=2），供 playout 统计与 UI 导出
     pub fn stone_snapshot(&self) -> [u8; MAX_P] {
         self.stones

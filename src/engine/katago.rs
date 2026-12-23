@@ -54,12 +54,20 @@ impl<'a> TokReader<'a> {
         t.parse().map_err(|e| format!("浮点解析失败: {e}（token {t:?}）"))
     }
 
+    /// 权重块读取：官方两种编码（desc.cpp:2905-2971 ModelDesc::loadFromFileMaybeGZipped）。
+    /// .bin：跳过空白 → '@' → "BIN@" → n×4 字节 LE f32
+    /// .txt：n 个文本浮点 token（前视判断：跳空白后首字符非 '@' 即文本模式）
     fn read_float_block(&mut self, n: usize) -> Result<Vec<f32>, String> {
-        // 规则：跳过空白（≤100 个）→ 遇 '@' → 读 "BIN@" → n*4 字节 LE f32
         self.skip_ws();
-        if self.pos >= self.data.len() || self.data[self.pos] != b'@' {
-            return Err(format!("期望 @BIN@ 于偏移 {}，实为 {:?}", self.pos,
-                self.data.get(self.pos..(self.pos + 8).min(self.data.len())).map(|s| String::from_utf8_lossy(s).into_owned())));
+        let is_binary = self.pos < self.data.len() && self.data[self.pos] == b'@';
+        if !is_binary {
+            // 文本模式：逐 token 解析 n 个浮点
+            let mut v = Vec::with_capacity(n);
+            for i in 0..n {
+                let t = self.next_token().map_err(|e| format!("文本权重 #{i}/{n}: {e}"))?;
+                v.push(t.parse().map_err(|e| format!("文本浮点解析失败 #{i}: {t} → {e}"))?);
+            }
+            return Ok(v);
         }
         self.pos += 1;
         if self.pos + 4 > self.data.len() || &self.data[self.pos..self.pos + 4] != b"BIN@" {
