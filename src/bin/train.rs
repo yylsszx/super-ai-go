@@ -76,7 +76,7 @@ fn distill_main(get: &dyn Fn(&str, &str) -> String) {
     let teacher_path = get("--teacher", "/tmp/kata_b10c128.txt.gz");
     let out_path = get("--out", "web/model9-distilled.bin");
     let epochs: usize = get("--epochs", "3").parse().unwrap();
-    let lr: f32 = get("--lr", "3e-3").parse().unwrap();
+    let lr: f32 = get("--lr", "8e-4").parse().unwrap();
     let seed0: u64 = get("--seed", "2023").parse().unwrap();
 
     println!("══════ 大师蒸馏训练（KataGo 教师 → SGNET 学生）══════");
@@ -94,6 +94,18 @@ fn distill_main(get: &dyn Fn(&str, &str) -> String) {
     let mut samples: Vec<Sample> = Vec::new();
     let t0 = Instant::now();
     let np = size * size;
+
+    // 样本缓存：--data 文件存在则直接复用（重训不重生成）
+    let data_path = get("--data", "");
+    if !data_path.is_empty() && std::path::Path::new(&data_path).exists() {
+        match load_samples(&data_path) {
+            Ok(mut s) => {
+                println!("复用缓存样本 {} 条（{}）", s.len(), data_path);
+                samples.append(&mut s);
+            }
+            Err(e) => println!("缓存样本读取失败（忽略）：{e}"),
+        }
+    }
 
     for gno in 1..=games {
         let tg = Instant::now();
@@ -174,6 +186,9 @@ fn distill_main(get: &dyn Fn(&str, &str) -> String) {
             }
         } else { "手数上限截断".to_string() };
         let n_s = game_samples.len();
+        if !data_path.is_empty() {
+            let _ = append_samples(&data_path, &game_samples);
+        }
         samples.extend(game_samples);
         println!("第 {:>3} 局：{} 手 · {} · 样本 {:>3}（累计 {:>5}）· 生成 {:.0}s",
             gno, game.moves.len(), z, n_s, samples.len(), tg.elapsed().as_secs());
@@ -182,7 +197,13 @@ fn distill_main(get: &dyn Fn(&str, &str) -> String) {
         if gno % 10 == 0 {
             let l = train_student(&mut student, &samples, 1, lr, seed0 + gno as u64);
             let _ = student.save(&out_path);
-            println!("  ↳ 学生小训 1 轮：平均损失 {:.4}（权重已存）", l);
+            // 防坍缩诊断：空盘 top1 先验
+            let b = Board::new(size as u8);
+            let pv = student.eval_position(&b, Color::Black, None);
+            let top1 = pv.priors.iter().map(|x| x.1).fold(0.0f32, f32::max);
+            println!("  ↳ 学生小训 1 轮：损失 {:.4} · 空盘top1先验 {:.1}%{}（权重已存）",
+                l, top1 * 100.0,
+                if top1 > 0.95 { " ⚠️疑似坍缩" } else { "" });
         }
     }
 
@@ -192,6 +213,49 @@ fn distill_main(get: &dyn Fn(&str, &str) -> String) {
     println!("══════ 完成：蒸馏权重 → {} ══════", out_path);
     println!("{} · 样本 {} · 总训损失 {:.4} · 总用时 {:.0}s",
         student.save_prelude(), samples.len(), l, t0.elapsed().as_secs());
+}
+
+// ---- 样本落盘（简单二进制：u32 条数 × 每条 [u32 feat_len, f32×feat, u32 pol_len, f32×pol, f32 value]）----
+fn append_samples(path: &str, batch: &[Sample]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    for s in batch {
+        f.write_all(&(s.feat.len() as u32).to_le_bytes())?;
+        for x in &s.feat { f.write_all(&x.to_le_bytes())?; }
+        f.write_all(&(s.policy.len() as u32).to_le_bytes())?;
+        for x in &s.policy { f.write_all(&x.to_le_bytes())?; }
+        f.write_all(&s.value_black.to_le_bytes())?;
+    }
+    Ok(())
+}
+
+fn load_samples(path: &str) -> Result<Vec<Sample>, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let mut off = 0usize;
+    let mut out = Vec::new();
+    let rd_u32 = |off: &mut usize| -> Result<u32, String> {
+        if *off + 4 > data.len() { return Err("截断".into()); }
+        let v = u32::from_le_bytes([data[*off], data[*off+1], data[*off+2], data[*off+3]]);
+        *off += 4;
+        Ok(v)
+    };
+    let rd_f32 = |off: &mut usize| -> Result<f32, String> {
+        if *off + 4 > data.len() { return Err("截断".into()); }
+        let v = f32::from_le_bytes([data[*off], data[*off+1], data[*off+2], data[*off+3]]);
+        *off += 4;
+        Ok(v)
+    };
+    while off < data.len() {
+        let fl = rd_u32(&mut off)? as usize;
+        let mut feat = Vec::with_capacity(fl);
+        for _ in 0..fl { feat.push(rd_f32(&mut off)?); }
+        let pl = rd_u32(&mut off)? as usize;
+        let mut policy = Vec::with_capacity(pl);
+        for _ in 0..pl { policy.push(rd_f32(&mut off)?); }
+        let value = rd_f32(&mut off)?;
+        out.push(Sample { feat, policy, value_black: value });
+    }
+    Ok(out)
 }
 
 // ================= AlphaZero 自对弈（原有模式）=================
