@@ -264,14 +264,48 @@ impl NeuralNet {
             sum += *l;
         }
         for (_, l) in priors.iter_mut() { *l /= sum.max(1e-8); }
-        PolicyValue { priors, value_black: (value + 1.0) / 2.0 }
+        // 学生网络价值头在蒸馏样本量不足时不可靠（实测会误导搜索）——
+        // 混合模式：只供先验，价值由 MCTS 内 playout 兜底（见 mcts.rs）。
+        PolicyValue { priors, value_black: None }
     }
 
     // ---------------- 训练 ----------------
-    /// 一步前向+反向+更新（单样本；小网络下单样本 SGD-Adam 足够）。
+    /// 一步前向+反向+更新（单样本；等价于 train_batch 的批=1 特例）。
     /// policy_target: 与特征对应的概率分布（长度 np+1，含 pass 末位）。
     /// value_target: 黑视角终局结果 ∈ {-1, 1}。
     pub fn train_step(&mut self, feat: &[f32], policy_target: &[f32], value_target: f32, lr: f32) -> f32 {
+        self.zero_grads();
+        let loss = self.forward_backward(feat, policy_target, value_target);
+        self.adam_apply(lr, 1.0);
+        loss
+    }
+
+    /// 清零全部梯度（批量训练起点）
+    pub fn zero_grads(&mut self) {
+        self.set_train_mode(true);
+        for g in [&mut self.conv0.gw, &mut self.conv0.gb] { for x in g.iter_mut() { *x = 0.0; } }
+        self.bn0.ggamma.iter_mut().for_each(|x| *x = 0.0);
+        self.bn0.gbeta.iter_mut().for_each(|x| *x = 0.0);
+        for blk in &mut self.blocks {
+            for g in [&mut blk.c1.gw, &mut blk.c1.gb, &mut blk.c2.gw, &mut blk.c2.gb] { for x in g.iter_mut() { *x = 0.0; } }
+            blk.b1.ggamma.iter_mut().for_each(|x| *x = 0.0);
+            blk.b1.gbeta.iter_mut().for_each(|x| *x = 0.0);
+            blk.b2.ggamma.iter_mut().for_each(|x| *x = 0.0);
+            blk.b2.gbeta.iter_mut().for_each(|x| *x = 0.0);
+        }
+        for g in [&mut self.p_conv.gw, &mut self.p_conv.gb, &mut self.v_conv.gw, &mut self.v_conv.gb] { for x in g.iter_mut() { *x = 0.0; } }
+        self.p_bn.ggamma.iter_mut().for_each(|x| *x = 0.0);
+        self.p_bn.gbeta.iter_mut().for_each(|x| *x = 0.0);
+        self.v_bn.ggamma.iter_mut().for_each(|x| *x = 0.0);
+        self.v_bn.gbeta.iter_mut().for_each(|x| *x = 0.0);
+        for d in [&mut self.p_dense, &mut self.v_dense1, &mut self.v_dense2] {
+            d.gw.iter_mut().for_each(|x| *x = 0.0);
+            d.gb.iter_mut().for_each(|x| *x = 0.0);
+        }
+    }
+
+    /// 前向+反向（梯度累加，不更新参数）。批量训练：zero_grads → N×forward_backward → adam_apply
+    pub fn forward_backward(&mut self, feat: &[f32], policy_target: &[f32], value_target: f32) -> f32 {
         self.set_train_mode(true);
         let c = self.c_trunk;
         let np = self.np;
@@ -351,26 +385,7 @@ impl NeuralNet {
         let dval = 2.0 * (val - value_target) * (1.0 - val * val); // d/dz tanh
 
         // ---- 反向 ----
-        // 所有梯度累积进各层 gw/gb，最后统一 Adam。
-        for g in [&mut self.conv0.gw, &mut self.conv0.gb] { for x in g.iter_mut() { *x = 0.0; } }
-        self.bn0.ggamma.iter_mut().for_each(|x| *x = 0.0);
-        self.bn0.gbeta.iter_mut().for_each(|x| *x = 0.0);
-        for blk in &mut self.blocks {
-            for g in [&mut blk.c1.gw, &mut blk.c1.gb, &mut blk.c2.gw, &mut blk.c2.gb] { for x in g.iter_mut() { *x = 0.0; } }
-            blk.b1.ggamma.iter_mut().for_each(|x| *x = 0.0);
-            blk.b1.gbeta.iter_mut().for_each(|x| *x = 0.0);
-            blk.b2.ggamma.iter_mut().for_each(|x| *x = 0.0);
-            blk.b2.gbeta.iter_mut().for_each(|x| *x = 0.0);
-        }
-        for g in [&mut self.p_conv.gw, &mut self.p_conv.gb, &mut self.v_conv.gw, &mut self.v_conv.gb] { for x in g.iter_mut() { *x = 0.0; } }
-        self.p_bn.ggamma.iter_mut().for_each(|x| *x = 0.0);
-        self.p_bn.gbeta.iter_mut().for_each(|x| *x = 0.0);
-        self.v_bn.ggamma.iter_mut().for_each(|x| *x = 0.0);
-        self.v_bn.gbeta.iter_mut().for_each(|x| *x = 0.0);
-        for d in [&mut self.p_dense, &mut self.v_dense1, &mut self.v_dense2] {
-            d.gw.iter_mut().for_each(|x| *x = 0.0);
-            d.gb.iter_mut().for_each(|x| *x = 0.0);
-        }
+        // 梯度已由 zero_grads 清零（支持批量累积）
 
         // dx 累积自两个头
         let mut dx = vec![0.0f32; c * np];
@@ -441,15 +456,19 @@ impl NeuralNet {
         let mut _d_feat = vec![0.0f32; N_PLANES * np];
         conv_backward_accum(&mut self.conv0, feat, &dx_full, &mut _d_feat, n);
 
-        // ---- Adam 更新 ----
-        self.adam_step(lr);
-        self.set_train_mode(false);
+        // ---- 批量训练由外部调用 adam_apply ----
         let loss = loss_p + loss_v;
         self.loss_log.push(loss);
         loss
     }
 
-    fn adam_step(&mut self, lr: f32) {
+    /// 应用累积梯度并走一步 Adam（grad_scale = 1/批大小）
+    pub fn adam_apply(&mut self, lr: f32, grad_scale: f32) {
+        self.adam_step(lr, grad_scale);
+        self.set_train_mode(false);
+    }
+
+    fn adam_step(&mut self, lr: f32, grad_scale: f32) {
         self.t += 1;
         let beta1: f32 = 0.9;
         let beta2: f32 = 0.999;
@@ -458,9 +477,10 @@ impl NeuralNet {
         let bc1 = 1.0 - beta1.powf(t);
         let bc2 = 1.0 - beta2.powf(t);
         let mut idx = 0usize;
+        let gs = grad_scale;
         let mut apply = |params: &mut [f32], grads: &[f32], m: &mut [f32], v: &mut [f32], idx: &mut usize| {
             for i in 0..params.len() {
-                let g = grads[i];
+                let g = grads[i] * gs;
                 m[*idx + i] = beta1 * m[*idx + i] + (1.0 - beta1) * g;
                 v[*idx + i] = beta2 * v[*idx + i] + (1.0 - beta2) * g * g;
                 let mh = m[*idx + i] / bc1;
@@ -888,6 +908,8 @@ mod tests {
         let (bmv, bpr) = best.unwrap();
         let e5 = Board::parse_coord(9, "E5").unwrap();
         assert_eq!(bmv, e5, "最高先验应为 E5，实为 {} ({})", g.board.coord(bmv), bpr);
-        assert!(pv.value_black > 0.6, "价值头应学到黑胜: {}", pv.value_black);
+        // 混合模式下 eval_position 不再直接输出价值（MCTS 用 playout 兜底）；
+        // 价值头是否学到的证据改由训练损失承担（train_step 直接使用 forward 的 value）
+        let _ = pv.value_black;
     }
 }

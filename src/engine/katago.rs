@@ -1071,7 +1071,7 @@ impl PolicySource for KataGoPolicy {
             sum += *l;
         }
         for (_, l) in priors.iter_mut() { *l /= sum.max(1e-9); }
-        Some(PolicyValue { priors, value_black })
+        Some(PolicyValue { priors, value_black: Some(value_black) })
     }
 }
 

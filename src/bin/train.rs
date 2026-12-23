@@ -30,10 +30,11 @@ struct Sample {
     value_black: f32,
 }
 
-/// 学生训练：样本洗牌后跑 epochs 轮 Adam，返回平均损失
-fn train_student(net: &mut NeuralNet, samples: &[Sample], epochs: usize, lr: f32, seed: u64) -> f32 {
-    net.set_train_mode(true);
-    let mut loss_sum = 0.0f32;
+/// 学生训练（小批量 Adam，批 16）：单样本全步长更新会让策略头饱和坍缩
+/// （实测 top1→100%）；批量累积梯度把更新噪声降低 √batch 倍，训练稳定。
+fn train_student(net: &mut NeuralNet, samples: &[Sample], epochs: usize, lr: f32, seed: u64) -> f64 {
+    const BATCH: usize = 16;
+    let mut loss_sum = 0.0f64;
     let mut loss_n = 0usize;
     for epoch in 0..epochs {
         let mut order: Vec<usize> = (0..samples.len()).collect();
@@ -42,15 +43,19 @@ fn train_student(net: &mut NeuralNet, samples: &[Sample], epochs: usize, lr: f32
             let j = r.below((i + 1) as u32) as usize;
             order.swap(i, j);
         }
-        for &si in &order {
-            let s = &samples[si];
-            let l = net.train_step(&s.feat, &s.policy, s.value_black, lr);
-            loss_sum += l;
-            loss_n += 1;
+        for chunk in order.chunks(BATCH) {
+            net.zero_grads();
+            let mut batch_loss = 0.0f64;
+            for &si in chunk {
+                let s = &samples[si];
+                batch_loss += net.forward_backward(&s.feat, &s.policy, s.value_black) as f64;
+            }
+            net.adam_apply(lr, 1.0 / chunk.len() as f32);
+            loss_sum += batch_loss;
+            loss_n += chunk.len();
         }
     }
-    net.set_train_mode(false);
-    loss_sum / loss_n.max(1) as f32
+    loss_sum / loss_n.max(1) as f64
 }
 
 fn main() {

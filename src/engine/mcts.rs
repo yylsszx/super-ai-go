@@ -21,8 +21,9 @@ pub trait PolicySource {
 pub struct PolicyValue {
     /// (着法, 先验概率)；概率会被归一化；PASS 用 crate PASS 常量
     pub priors: Vec<(u16, f32)>,
-    /// 黑方胜率期望 [0,1]
-    pub value_black: f32,
+    /// 黑方胜率期望 [0,1]；None = 该来源只提供先验、价值由 playout 兜底
+    /// （小网络价值头不可靠时的标准混合做法：policy-only guidance）
+    pub value_black: Option<f32>,
 }
 
 /// 空实现：无网络
@@ -281,7 +282,17 @@ impl Mcts {
             match est {
                 Some(pv) => {
                     self.do_expand_with_priors(node, &pv.priors, mover, &board, ko);
-                    pv.value_black as f64
+                    match pv.value_black {
+                        Some(v) => v as f64, // 先验+价值双供给（如 KataGo 教师）
+                        None => {
+                            // 混合模式：网络只给先验，价值用 playout 兜底
+                            let mut b2 = board.clone();
+                            let r = playout(&mut b2, mover, ko, &mut self.rng, &self.playout_opts);
+                            let win_black = r.winner(self.opts.komi) == Color::Black;
+                            playout_log = r.move_log;
+                            if win_black { 1.0 } else { 0.0 }
+                        }
+                    }
                 }
                 None => {
                     self.do_expand(node, &board, mover, ko);

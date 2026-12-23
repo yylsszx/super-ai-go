@@ -13,7 +13,8 @@ fn main() {
     pr.sort_by(|a, c| c.1.partial_cmp(&a.1).unwrap());
     let top5: f32 = pr.iter().take(5).map(|x| x.1).sum();
     let top1 = pr[0].1;
-    println!("空盘9路 top1={:.1}% top5={:.1}% 黑胜率={:.3}", top1 * 100.0, top5 * 100.0, pv.value_black);
+    let vstr = match pv.value_black { Some(v) => format!("{v:.3}"), None => "混合模式(playout估值)".into() };
+    println!("空盘9路 top1={:.1}% top5={:.1}% 价值={}", top1 * 100.0, top5 * 100.0, vstr);
     for (i, &(mv, p)) in pr.iter().take(6).enumerate() {
         println!("  #{} {} {:.1}%", i + 1, b.coord(mv), p * 100.0);
     }

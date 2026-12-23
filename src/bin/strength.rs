@@ -79,18 +79,22 @@ fn main() {
     let mut net = NeuralNet::load_bytes(&data).expect("解析网络");
     println!("网络：{}", net.save_prelude());
 
-    // 1) 蒸馏网络 vs naive（黑白各半）
-    let t0 = Instant::now();
-    let mut wins = 0; let mut total = 0;
-    for i in 0..games {
-        for &nb in &[true, false] {
-            if let Some(w) = play_game(&mut net, nb, visits, false, 1000 + i as u64 * 13) {
-                total += 1;
-                if (w == Color::Black) == nb { wins += 1; }
+    // 1) 蒸馏网络 vs naive（黑白各半）—— 可用 --skip-naive 跳过以省时
+    if std::env::args().any(|a| a == "--skip-naive") {
+        println!("（跳过 vs naive 段）");
+    } else {
+        let t0 = Instant::now();
+        let mut wins = 0; let mut total = 0;
+        for i in 0..games {
+            for &nb in &[true, false] {
+                if let Some(w) = play_game(&mut net, nb, visits, false, 1000 + i as u64 * 13) {
+                    total += 1;
+                    if (w == Color::Black) == nb { wins += 1; }
+                }
             }
         }
+        println!("蒸馏网络(×{visits}) vs naive：{wins}/{total} 胜（{:.0}s）", t0.elapsed().as_secs());
     }
-    println!("蒸馏网络(×{visits}) vs naive：{wins}/{total} 胜（{:.0}s）", t0.elapsed().as_secs());
 
     // 2) 蒸馏网络 vs 同访问数纯规则MCTS（先验价值验证）
     let mut wins2 = 0; let mut total2 = 0;
