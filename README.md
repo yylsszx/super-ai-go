@@ -58,14 +58,17 @@ cargo run --release --bin go-train -- --games 200 --visits 400 --out web/model9.
 ### 管线二：大师蒸馏（推荐，比自对弈快一个数量级）
 
 ```bash
-cargo run --release --bin go-train -- --distill   --teacher /tmp/kata_b10c128.txt.gz --games 60 --out web/model9-distilled.bin
+cargo run --release --bin go-train -- --distill \
+  --teacher models/kata1-b10c128-teacher.txt.gz --games 60 \
+  --out web/model9-distilled.bin --data distill_data.bin
 ```
 
 用 **KataGo 超人类教师**（kata1 b10c128，十亿步训练、全卷积支持 9 路）自我对弈生成
 局面，学生网络（C=64/B=4，32 万参数）监督学习教师的**政策分布 + 局面价值**。
 监督信号比自对弈 RL 收敛快一个数量级——这正是 KataGo 官方"SL 热启动"的思路。
-教师权重从 [katagotraining.org](https://katagotraining.org/networks/) 下载
-（`.txt.gz` 文本格式，14MB，本项目加载器双格式支持）。
+教师权重已内置仓库（`models/kata1-b10c128-teacher.txt.gz`，14MB 文本格式，本项目加载器
+双格式支持；亦可从 [katagotraining.org](https://katagotraining.org/networks/) 下载）。
+`--data` 缓存样本，重训无需重新生成对局。
 
 蒸馏产物 `model9-distilled.bin` 在 Web UI **一键加载**，神经网络选手即刻获得
 大师级开局/战术直觉，再叠加 MCTS 搜索。
@@ -108,6 +111,10 @@ cargo run --release --bin go-battle -- --size 19 --black rules:6000 --white rule
 # 日本规则、让 4 子
 cargo run --release --bin go-battle -- --size 19 --rules japanese --handicap 4 \
   --black llm:naive --white rules:4000
+
+# 强度对照测试（蒸馏网络 vs naive / vs 纯规则 MCTS）与政策集中度诊断
+cargo run --release --bin strength -- --net web/model9-distilled.bin --games 6 --visits 600
+cargo run --release --bin policy_check -- web/model9-distilled.bin
 ```
 
 ## 测试
