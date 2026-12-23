@@ -701,8 +701,8 @@ $("btnSgf").onclick = () => {
 // ================= 一键加载最强模型（多源回退） =================
 const KATA_URLS = [
   "https://yylsszx.github.io/super-ai-go/models/b18c384nbt-humanv0.bin.gz",
-  "https://raw.githubusercontent.com/yylsszx/super-ai-go/main/web/models/b18c384nbt-humanv0.bin.gz",
-  "https://ghproxy.net/https://raw.githubusercontent.com/yylsszx/super-ai-go/main/web/models/b18c384nbt-humanv0.bin.gz",
+  "https://raw.githubusercontent.com/yylsszx/super-ai-go/main/models/b18c384nbt-humanv0.bin.gz",
+  "https://ghproxy.net/https://raw.githubusercontent.com/yylsszx/super-ai-go/main/models/b18c384nbt-humanv0.bin.gz",
 ];
 async function fetchWithProgress(url, onProgress) {
   const resp = await fetch(url, { mode: "cors" });

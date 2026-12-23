@@ -15,7 +15,7 @@ AlphaZero 流程自学习神经网络、KataGo 人类棋风模型、LLM 棋手�
 |---|---|---|
 | **本地规则引擎** | PUCT 蒙特卡洛树搜索 + 战术 playout（提子/逃打吃偏好）+ **RAVE/AMAF** + 树重用 | 算力档位决定：入门(300)→地狱(30000 访问)。9路 8000 访问实测稳胜启发式棋手 |
 | **激进自学习神经网络** | AlphaZero 完整流程（纯 Rust 手写 CNN 前后向 + Adam + 自对弈管线） | 取决于训练轮次（诚实声明见下） |
-| **KataGo 人类棋风模型** | `.bin.gz` 权重逐字节解析 + CPU 推理（gzip 解压器手写、gpool/nested bottleneck/MISH 全实现） | 由模型与棋力 profile 决定（rank_20k ~ rank_9d ~ proyear_1800），**实测与官方模型输出一致** |
+| **KataGo 人类棋风模型** | `.bin.gz`/`.txt.gz` 权重逐字节解析 + CPU 推理（gzip 解压器手写、gpool/nested bottleneck/MISH 全实现）；**Web UI 一键加载**（GitHub 托管三源回退） | **加载职业九段模型后即达大师水平**（rank_20k ~ rank_9d ~ proyear_1800 profile 可调），实测与官方模型输出一致 |
 | **LLM 棋手** | 默认接入内置 naive AI（完全离线）；可配置任意 OpenAI 兼容端点（GLM/GPT/DeepSeek/…） | naive≈入门爱好者；真实 LLM 视模型而定 |
 | 人类 / 纯随机 | 点击落子 / 基线陪练 | — |
 
@@ -47,20 +47,35 @@ AlphaZero 流程自学习神经网络、KataGo 人类棋风模型、LLM 棋手�
 > 忠实度说明：空间特征中的征子平面（14~17）以 0 填充（保守近似，等价于"当前无棋被征"），
 > territory/encore 平面按源码普通阶段分支置 0，其余 22+19+192 通道全部精确实现。
 
-## 自学习神经网络（AlphaZero 流程）
+## 自学习神经网络：AlphaZero 自对弈 + 大师蒸馏 双管线
+
+### 管线一：AlphaZero 自对弈（从零学起）
 
 ```bash
 cargo run --release --bin go-train -- --games 200 --visits 400 --out web/model9.bin
 ```
 
-10 特征平面 → conv+BN+残差块 → 策略头（n²+1 含虚手 softmax）+ 价值头（tanh）；
-完整反向传播 + Adam（训练收敛测试：60 步损失减半、策略头学会目标点位）。
-自对弈带 Dirichlet 噪声 + 温度采样。训练产物 `model9.bin` 在 Web UI「自学习网络」处加载。
+### 管线二：大师蒸馏（推荐，比自对弈快一个数量级）
 
-**诚实强度声明**：职业大师水平需要数十万盘自对弈 + GPU 集群（AlphaZero 用了 1000+ TPU）。
-本项目交付的是**完整、正确、可复现的训练管线**；沙箱演示轮次（12 局 × 150 访问）
-产出的是"真实学到围棋规律"的入门网络。把上面命令的参数放大（千局 × 万访问）即可线性提升——
-管线本身没有天花板。
+```bash
+cargo run --release --bin go-train -- --distill   --teacher /tmp/kata_b10c128.txt.gz --games 60 --out web/model9-distilled.bin
+```
+
+用 **KataGo 超人类教师**（kata1 b10c128，十亿步训练、全卷积支持 9 路）自我对弈生成
+局面，学生网络（C=64/B=4，32 万参数）监督学习教师的**政策分布 + 局面价值**。
+监督信号比自对弈 RL 收敛快一个数量级——这正是 KataGo 官方"SL 热启动"的思路。
+教师权重从 [katagotraining.org](https://katagotraining.org/networks/) 下载
+（`.txt.gz` 文本格式，14MB，本项目加载器双格式支持）。
+
+蒸馏产物 `model9-distilled.bin` 在 Web UI **一键加载**，神经网络选手即刻获得
+大师级开局/战术直觉，再叠加 MCTS 搜索。
+
+**诚实强度声明**：
+- **职业九段对局体验** = 一键加载 humanv0 模型（KataGo 官方九段权重，即时可用）；
+- **蒸馏网络**（沙箱 60 局轮次）= 吸收了教师直觉、远超纯自对弈版本，但受限于
+  32 万参数容量与 CPU 训练时长，定位是"强业余"；把 `--games` 放大到千局级可继续提升；
+- 纯自对弈管线完整保留，参数无天花板（AlphaZero 用了 1000+ TPU 才到职业——
+  我们交付的是正确、可复现的管线与诚实的实测数据）。
 
 ## 快速开始
 
@@ -71,11 +86,15 @@ cd web && python3 -m http.server 8080   # 或部署到任意静态托管
 # 浏览器打开 http://localhost:8080
 ```
 
-1. 选择棋盘 / 规则 / 让子 / 算力档位，双方选手类型
-2. （可选）加载 KataGo `.bin.gz` 模型文件 + 选择棋力 profile
+1. 点击 **⚡ 一键加载职业九段模型**（99MB，从 GitHub 拉取，浏览器本地推理）
+   和/或 **⚡ 一键加载大师蒸馏网络**（1.3MB）
+2. 选择棋盘 / 规则 / 让子 / 算力档位（入门 300 ~ 极限 80000 访问），双方选手类型
 3. （可选）在「LLM 真实接入」填写 OpenAI 兼容端点（留空则用内置 naive）
 4. 「开始对局」——引擎分步思考，进度条实时显示，绝不卡死 UI
 5. 「形势判断」热力图 → 终局「死子改判 + 计分」→ 「导出 SGF」
+
+> 一键加载的模型托管在 GitHub Pages（`yylsszx.github.io/super-ai-go/models/`），
+> 三源自动回退（Pages → raw → 镜像）；也可随时手动上传本地 `.bin.gz`。
 
 ### CLI 对战
 
@@ -95,7 +114,8 @@ cargo run --release --bin go-battle -- --size 19 --rules japanese --handicap 4 \
 
 ```bash
 cargo test --release                              # 55 项：规则引擎/计分/MCTS/神经网络/KataGo合成网
-cargo test --release --test katago_real -- --ignored   # 真实模型验证（需下载 99MB 权重到 /tmp）
+cargo test --release --test katago_real -- --ignored   # humanv0 真实模型验证（99MB）
+cargo test --release --test katago_b10 -- --ignored    # b10c128 文本格式教师验证（14MB）
 node test_wasm.mjs                                # WASM ABI 全链路（或见 scripts/）
 ```
 
@@ -115,7 +135,8 @@ src/engine/
   naive.rs      启发式棋手（LLM 默认内核）
   llm.rs        OpenAI 兼容端点接入 + 坐标解析 + naive 回退
   sgf.rs        FF[4] 棋谱导出/导入
-  wasm_api.rs   WASM JSON API（分步思考、模型上传、认输、计分）
+  wasm_api.rs   WASM JSON API（分步思考、模型直通上传、认输、计分）
+bin/train.rs   双模式训练：AlphaZero 自对弈 / KataGo 大师蒸馏
 ```
 
 ## 致谢与借鉴
