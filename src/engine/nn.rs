@@ -5,7 +5,7 @@
 //! - 完整反向传播 + Adam；支持训练/推理两种 BN 模式
 //! - 自定义二进制权重格式（wasm 可加载）
 
-use crate::engine::board::{Board, Color, MAX_P, PASS};
+use crate::engine::board::{Board, Color, PASS};
 use crate::engine::mcts::{PolicySource, PolicyValue};
 
 pub const N_PLANES: usize = 10;

@@ -216,38 +216,18 @@ impl Mcts {
             node = nxt;
         }
 
-        // 2) 展开叶子（若非终局）
-        if !self.nodes[node as usize].expanded {
-            self.do_expand(node, board.clone(), mover, ko, policy);
-            // 展开后选中一个子节点作为本迭代的叶子
-            if !self.nodes[node as usize].children.is_empty() {
-                let nxt = self.select_child(node, mover);
-                let mv = self.nodes[nxt as usize].mv;
-                if mv != PASS {
-                    let _info = board.play(mv, mover);
-                    ko = _info.simple_ko;
-                } else {
-                    ko = None;
-                }
-                mover = mover.opposite();
-                path.push(nxt);
-                node = nxt;
-            }
-        }
-
-        // 3) 评估：有网络用网络值；无网络跑 playout（黑胜率）
+        // 2+3) 叶子评估与展开（AlphaZero 顺序：先评估叶子局面 → 用先验展开子节点 → 价值回传）
+        //      网络先验灌入【本节点的子节点】；无网络时均匀先验 + playout 价值。
         let mut playout_log: Vec<(u16, Color)> = Vec::new();
-        let value_black: f64 = {
+        let value_black: f64 = if !self.nodes[node as usize].expanded {
             let est = policy.evaluate(&board, mover, ko);
             match est {
                 Some(pv) => {
-                    // 子节点先验补充（若该节点已展开则忽略）
-                    if !self.nodes[node as usize].expanded {
-                        self.apply_priors(node, &pv.priors);
-                    }
+                    self.do_expand_with_priors(node, &pv.priors, mover, &board, ko);
                     pv.value_black as f64
                 }
                 None => {
+                    self.do_expand(node, &board, mover, ko);
                     let mut b2 = board.clone();
                     let r = playout(&mut b2, mover, ko, &mut self.rng, &self.playout_opts);
                     let win_black = r.winner(self.opts.komi) == Color::Black;
@@ -255,6 +235,10 @@ impl Mcts {
                     if win_black { 1.0 } else { 0.0 }
                 }
             }
+        } else {
+            // 已展开无子（不可能：展开必含 PASS）——防御性计分
+            let (b, w) = board.area_count();
+            if (b - w) as f32 > self.opts.komi { 1.0 } else { 0.0 }
         };
 
         // 4) 回传：直接统计 + RAVE（路径上每个节点的着法若在 playout 后续被同色
@@ -323,11 +307,10 @@ impl Mcts {
         best
     }
 
-    /// 真正的展开逻辑（含终局判定）
-    fn do_expand(&mut self, node: u32, board: Board, mover: Color, ko: Option<u16>, _policy: &mut dyn PolicySource) {
+    /// 展开逻辑：均匀先验（无网络路径）
+    fn do_expand(&mut self, node: u32, board: &Board, mover: Color, ko: Option<u16>) {
         debug_assert!(!self.nodes[node as usize].expanded);
         self.nodes[node as usize].expanded = true;
-        // 候选：所有合法点 + PASS
         let mut cands: Vec<u16> = Vec::with_capacity(64);
         for p in board.empties() {
             if board.quick_legal(p, mover, ko) && !board.is_true_eye(p, mover) {
@@ -335,7 +318,6 @@ impl Mcts {
             }
         }
         cands.push(PASS);
-        // 均匀先验（网络先验在首次评估时 apply_priors 覆盖）
         let uniform = 1.0 / cands.len() as f32;
         let base = self.nodes.len();
         for (i, &mv) in cands.iter().enumerate() {
@@ -346,36 +328,49 @@ impl Mcts {
         }
     }
 
-    /// 用网络先验覆盖子节点 prior（对齐到已生成的候选集；Dirichlet 噪声混合）
-    fn apply_priors(&mut self, node: u32, priors: &[(u16, f32)]) {
-        // 归一化网络先验
+    /// 展开：网络先验版（对齐候选集；缺失先验的候选给 0 后重归一化；根 Dirichlet 噪声）
+    fn do_expand_with_priors(&mut self, node: u32, priors: &[(u16, f32)], mover: Color, board: &Board, ko: Option<u16>) {
+        debug_assert!(!self.nodes[node as usize].expanded);
+        self.nodes[node as usize].expanded = true;
+        let mut cands: Vec<u16> = Vec::with_capacity(64);
+        for p in board.empties() {
+            if board.quick_legal(p, mover, ko) && !board.is_true_eye(p, mover) {
+                cands.push(p);
+            }
+        }
+        cands.push(PASS);
+        let mut weights = vec![0.0f32; cands.len()];
         let mut total = 0.0f32;
-        for &(_, w) in priors { total += w.max(0.0); }
-        if total <= 0.0 { return; }
-        let noise = if self.opts.dirichlet_alpha > 0.0 && node == self.root {
-            Some(self.dirichlet_noise(priors.len()))
-        } else { None };
-        let kids: Vec<u32> = self.nodes[node as usize].children.clone();
-        for (i, &c) in kids.iter().enumerate() {
-            let mv = self.nodes[c as usize].mv;
+        for (i, &mv) in cands.iter().enumerate() {
             let mut w = 0.0f32;
             for &(pm, pw) in priors {
-                if pm == mv { w = pw.max(0.0) / total; break; }
+                if pm == mv { w = pw.max(0.0); break; }
             }
             if mv == PASS { w = w.min(self.opts.pass_prior_cap); }
-            if let Some(ref nz) = noise {
-                let g = nz.get(i).copied().unwrap_or(0.0);
-                w = (1.0 - self.opts.dirichlet_weight) * w + self.opts.dirichlet_weight * g;
-            }
-            self.nodes[c as usize].prior = w;
+            weights[i] = w;
+            total += w;
         }
-        // 重归一化
-        let kids: Vec<u32> = self.nodes[node as usize].children.clone();
-        let s: f32 = kids.iter().map(|&c| self.nodes[c as usize].prior).sum();
-        if s > 0.0 {
-            for &c in &kids {
-                self.nodes[c as usize].prior /= s;
+        if total <= 0.0 {
+            let u = 1.0 / cands.len() as f32;
+            for w in weights.iter_mut() { *w = u; }
+            total = u * cands.len() as f32;
+        }
+        for w in weights.iter_mut() { *w /= total; }
+        let noise = if self.opts.dirichlet_alpha > 0.0 && node == self.root
+            && !priors.is_empty() && self.opts.dirichlet_weight > 0.0 {
+            Some(self.dirichlet_noise(cands.len()))
+        } else { None };
+        if let Some(nz) = &noise {
+            for (w, g) in weights.iter_mut().zip(nz.iter()) {
+                *w = (1.0 - self.opts.dirichlet_weight) * *w + self.opts.dirichlet_weight * g;
             }
+            let s: f32 = weights.iter().sum();
+            if s > 0.0 { for w in weights.iter_mut() { *w /= s; } }
+        }
+        let base = self.nodes.len();
+        for (i, &mv) in cands.iter().enumerate() {
+            self.nodes.push(Node::new(mv, mover, weights[i]));
+            self.nodes[node as usize].children.push(base as u32 + i as u32);
         }
     }
 
